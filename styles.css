@@ -2083,9 +2083,3 @@ body.fa .cinema-intro{text-align:right}body.fa .cinema-bottom{direction:rtl}
  .topbar .talk-pill{font-size:.65rem!important;padding:.65rem!important}
  .topbar .top-actions{gap:.25rem!important}
 }
-
-
-/* Keep the cinematic video off mobile GPUs; the poster preserves the visual entrance. */
-@media(max-width:760px){
-  .cinema-video-layer video{display:none}
-}
