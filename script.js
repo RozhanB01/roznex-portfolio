@@ -598,43 +598,75 @@ const orbitVisibility=new IntersectionObserver(entries=>{
 },{threshold:0});
 orbitVisibility.observe(hero);
 
-/* Cinematic intro: defer decoding until visible; keep mobile on the lightweight poster. */
+/* No visible sound/play controls. Fast autoplay with browser-policy-aware audio. */
 if(cinemaEntry){
  const video=cinemaEntry.querySelector('[data-cinema-video]');
  const journey=cinemaEntry.closest('[data-cinema-journey]');
  const audioHint=cinemaEntry.querySelector('[data-cinema-voice-hint]');
- const desktopMotion=matchMedia('(min-width:761px)').matches&&!reduceMotion;
- let inViewport=false, sourceLoaded=false, userEnabledSound=false;
- const playVisible=()=>{
-   if(!desktopMotion||!sourceLoaded||!inViewport||document.hidden)return;
-   video.play().catch(()=>{video.muted=true;video.play().catch(()=>{});});
+ let inViewport=true, userEnabledSound=false, autoSoundAllowed=false;
+ const silentPlay=()=>{
+   video.muted=true;
+   const p=video.play();
+   if(p&&typeof p.catch==='function')p.catch(()=>{});
  };
- const loadVideo=()=>{
-   if(!desktopMotion||sourceLoaded)return;
-   sourceLoaded=true;
-   video.src=video.dataset.desktopSrc;
-   video.load();
+ const playIfVisible=()=>{
+   if(reduceMotion||document.hidden||!inViewport)return;
+   const p=video.play();
+   if(p&&typeof p.catch==='function')p.catch(()=>{
+     if(!video.muted&&!userEnabledSound){autoSoundAllowed=false;silentPlay();}
+   });
+ };
+ // Prefer the immediate poster paint to decoding a heavy video during first render.
+ // Playback remains fully automatic as soon as the first frame is painted.
+ const beginAfterPaint=()=>{
+   if(reduceMotion||document.hidden)return;
+   const policy=typeof navigator.getAutoplayPolicy==='function'?navigator.getAutoplayPolicy(video):'allowed-muted';
+   video.muted=policy!=='allowed';
+   const initial=video.play();
+   if(initial&&typeof initial.then==='function'){
+     initial.then(()=>{autoSoundAllowed=!video.muted;}).catch(()=>{
+       autoSoundAllowed=false;silentPlay();
+     });
+   }
+ };
+ requestAnimationFrame(()=>requestAnimationFrame(beginAfterPaint));
+ if(typeof video.requestVideoFrameCallback==='function'){
+   video.requestVideoFrameCallback(()=>cinemaEntry.classList.add('cinema-live'));
+ }else{
    video.addEventListener('playing',()=>cinemaEntry.classList.add('cinema-live'),{once:true});
-   video.addEventListener('canplay',playVisible,{once:true});
- };
- const observer=new IntersectionObserver(entries=>{
-   inViewport=entries[0].isIntersecting;
-   if(inViewport){loadVideo();playVisible();}
-   else if(sourceLoaded)video.pause();
- },{rootMargin:'320px 0px',threshold:.01});
- if(desktopMotion)observer.observe(cinemaEntry);
- document.addEventListener('visibilitychange',()=>{
-   if(document.hidden)video.pause();
-   else playVisible();
+ }
+ video.addEventListener('pause',()=>{
+   // Safari may pause an autoplay video when script unmutes it.
+   if(!document.hidden&&inViewport&&!reduceMotion&&!userEnabledSound&&!autoSoundAllowed&&!video.muted){
+     silentPlay();
+   }
  });
- const unlockSound=()=>{
-   if(!desktopMotion||!sourceLoaded||!inViewport||document.hidden||userEnabledSound)return;
+ const unlockOnGesture=()=>{
+   if(reduceMotion||userEnabledSound||autoSoundAllowed||!inViewport||document.hidden)return;
    video.muted=false;
-   video.volume=1;
-   video.play().then(()=>{userEnabledSound=true;if(audioHint)audioHint.textContent='';}).catch(()=>{video.muted=true;});
+   try{video.volume=1}catch{}
+   // Must be called synchronously inside the native user gesture.
+   const p=video.play();
+   if(p&&typeof p.then==='function'){
+     p.then(()=>{
+       if(!video.muted){userEnabledSound=true;if(audioHint)audioHint.textContent='';}
+     }).catch(()=>{silentPlay();});
+   }else{userEnabledSound=true;}
  };
- cinemaEntry.addEventListener('pointerdown',unlockSound,{passive:true});
- cinemaEntry.addEventListener('keydown',unlockSound);
+ document.addEventListener('pointerdown',unlockOnGesture,{capture:true,passive:true});
+ document.addEventListener('touchend',unlockOnGesture,{capture:true,passive:true});
+ document.addEventListener('click',unlockOnGesture,{capture:true,passive:true});
+ document.addEventListener('keydown',unlockOnGesture,{capture:true});
+ new IntersectionObserver(entries=>{
+   inViewport=entries[0].isIntersecting;
+   if(!inViewport){video.pause();return;}
+   if(!reduceMotion)playIfVisible();
+ },{threshold:.08}).observe(cinemaEntry);
+ document.addEventListener('visibilitychange',()=>{
+   if(document.hidden){video.pause();return;}
+   playIfVisible();
+ });
+ if(reduceMotion)video.pause();
  if(interactivePointer){
    let lastPointer=0;
    cinemaEntry.addEventListener('pointermove',e=>{
@@ -648,6 +680,8 @@ if(cinemaEntry){
      cinemaEntry.style.setProperty('--cinema-rx','0deg');
    },{passive:true});
  }
+ // Scroll changes depth continuously, without re-layout or new paint effects.
+ // This uses the existing RAF-throttled document scroll listener.
  window.updateCinemaDepth=()=>{
    if(reduceMotion||!journey)return;
    const progress=Math.min(1,Math.max(0,scrollY/cinemaDepthRange));
